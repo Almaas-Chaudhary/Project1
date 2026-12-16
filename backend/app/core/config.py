@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,16 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
     LOG_LEVEL: str = "INFO"
+    QDRANT_URL: str = "http://localhost:6333"
+    QDRANT_API_KEY: SecretStr | None = None
+    QDRANT_COLLECTION_NAME: str = "enterprise_documents"
+    QDRANT_TIMEOUT: int = Field(default=10, gt=0)
+    QDRANT_PREFER_GRPC: bool = False
+    QDRANT_DISTANCE: Literal["Cosine", "Dot", "Euclid", "Manhattan"] = "Cosine"
+    EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    EMBEDDING_BATCH_SIZE: int = Field(default=32, gt=0)
+    EMBEDDING_NORMALIZE: bool = True
+    EMBEDDING_DEVICE: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

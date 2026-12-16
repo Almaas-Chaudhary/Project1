@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from backend.app.api.dependencies import get_app_settings
 from backend.app.api.middleware import RequestIDMiddleware
+from backend.app.api.rag import rag_lifespan
 from backend.app.api.router import api_router
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import AppException
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="Backend API service built with FastAPI.",
         version=settings.APP_VERSION,
         debug=settings.DEBUG,
+        lifespan=rag_lifespan,
     )
 
     application.add_middleware(
@@ -93,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_middleware(RequestIDMiddleware)
 
+    application.state.settings = settings
     # Register all aggregated routes (/health, /api/v1/health, /api/v1/system/ping)
     application.include_router(api_router)
     register_exception_handlers(application)

@@ -3,9 +3,9 @@ from typing import Any
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from app.chunking.interfaces import TextChunker
-from app.chunking.schemas import ChunkMetadata, DocumentChunk
-from app.ingestion.schemas import ParsedDocument
+from .interfaces import TextChunker
+from .schemas import ChunkMetadata, DocumentChunk
+from ..ingestion.schemas import ParsedDocument
 
 
 class RecursiveTextChunker(TextChunker):

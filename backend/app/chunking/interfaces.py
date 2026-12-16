@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
-from app.chunking.schemas import DocumentChunk
-from app.ingestion.schemas import ParsedDocument
+from .schemas import DocumentChunk
+from ..ingestion.schemas import ParsedDocument
 
 
 class TextChunker(ABC):
