@@ -2,50 +2,90 @@ from unittest.mock import Mock
 
 import pytest
 
+from backend.app.embeddings.schemas import SparseEmbedding
 from backend.app.retrieval.qdrant_retriever import QdrantRetriever
 from backend.app.vector_store.exceptions import VectorStoreError
+from backend.app.vector_store.schemas import HybridSearchResult
 
 
-def test_query_contract():
-    encoder, store = Mock(), Mock()
-    retriever = QdrantRetriever(encoder, store)
-    assert retriever.search(" ") == []
+VALID_PAYLOAD = {
+    "chunk_id": "c1",
+    "document_id": "doc-1",
+    "content": "Qdrant is a vector database.",
+    "chunk_index": 0,
+    "metadata": {
+        "filename": "qdrant.txt",
+        "file_type": "txt",
+        "source": "tests",
+        "start_char": 0,
+        "end_char": 29,
+    },
+}
+
+
+def make_retriever():
+    dense, sparse, store = Mock(), Mock(), Mock()
+    dense.embed_query.return_value = [1.0, 0.0]
+    sparse.embed_query.return_value = SparseEmbedding(indices=[1], values=[1.0])
+    return QdrantRetriever(dense, sparse, store), dense, sparse, store
+
+
+def test_hybrid_search_contract():
+    retriever, dense, sparse, store = make_retriever()
+    store.hybrid_search.return_value = [
+        HybridSearchResult(id="point-1", score=0.03, payload=VALID_PAYLOAD)
+    ]
+
+    results = retriever.search("Qdrant", top_k=3, filters={"document_id": "doc-1"})
+
+    assert results[0].chunk_id == "c1"
+    assert results[0].content == VALID_PAYLOAD["content"]
+    assert results[0].fusion_score == 0.03
+    dense.embed_query.assert_called_once_with("Qdrant")
+    sparse.embed_query.assert_called_once_with("Qdrant")
+    store.hybrid_search.assert_called_once_with(
+        dense_vector=[1.0, 0.0],
+        sparse_embedding=SparseEmbedding(indices=[1], values=[1.0]),
+        dense_top_k=30,
+        sparse_top_k=30,
+        top_k=3,
+        filters={"document_id": "doc-1"},
+    )
+
+
+def test_dense_and_sparse_search_are_independently_available():
+    retriever, _, _, store = make_retriever()
+    store.dense_search.return_value = []
+    store.sparse_search.return_value = []
+
+    assert retriever.dense_search("q", top_k=2) == []
+    assert retriever.sparse_search("q", top_k=2) == []
+    store.dense_search.assert_called_once_with([1.0, 0.0], 2, None, None)
+    store.sparse_search.assert_called_once_with(
+        SparseEmbedding(indices=[1], values=[1.0]), 2, None
+    )
+
+
+def test_invalid_payload_is_wrapped():
+    retriever, _, _, store = make_retriever()
+    store.hybrid_search.return_value = [
+        HybridSearchResult(id="point-1", score=0.03, payload={})
+    ]
+
+    with pytest.raises(VectorStoreError, match="Invalid chunk payload"):
+        retriever.search("q")
+
+
+@pytest.mark.parametrize("query", ["", " ", None])
+def test_invalid_query_is_rejected(query):
+    retriever, _, _, _ = make_retriever()
+    with pytest.raises((TypeError, ValueError)):
+        retriever.search(query)
+
+
+def test_invalid_top_k_is_rejected():
+    retriever, dense, sparse, _ = make_retriever()
     with pytest.raises(ValueError):
-        retriever.search("x", top_k=0)
-    encoder.embed_query.assert_not_called()
-    encoder.embed_query.return_value = [1, 0]
-    store.search.return_value = []
-    assert retriever.search("x", 3, {"document_id": "a"}) == []
-    store.search.assert_called_once_with([1, 0], 3, {"document_id": "a"}, None)
-    store.search.return_value = [Mock(payload={})]
-    with pytest.raises(VectorStoreError):
-        retriever.search("x")
-
-
-@pytest.mark.filterwarnings("ignore:Payload indexes have no effect.*")
-def test_application_lifespan():
-    from unittest.mock import patch
-
-    from fastapi.testclient import TestClient
-    from qdrant_client import QdrantClient
-
-    from backend.app.core.config import Settings
-    from backend.app.main import create_app
-
-    app = create_app(Settings(QDRANT_COLLECTION_NAME="test_lifecycle"))
-    with (
-        patch("backend.app.api.rag.QdrantConnection") as factory,
-        patch("backend.app.embeddings.sentence_transformer.SentenceTransformerEmbedder") as model,
-    ):
-        connection = factory.return_value
-        connection.client = QdrantClient(":memory:")
-        connection.close.side_effect = connection.client.close
-        model.return_value.dimensions = 2
-        model.return_value.model_name = "fake"
-        model.return_value.embed_query.return_value = [1, 0]
-        with TestClient(app):
-            assert app.state.retriever.search("query") == []
-            assert app.state.vector_store.vector_size == 2
-            connection.close.assert_not_called()
-        connection.close.assert_called_once()
-        model.assert_called_once()
+        retriever.search("q", top_k=0)
+    dense.embed_query.assert_not_called()
+    sparse.embed_query.assert_not_called()

@@ -8,7 +8,6 @@ root_health_router = APIRouter(tags=["Health"])
 # Versioned router (for GET /api/v1/health)
 router = APIRouter(tags=["Health"])
 
-
 def _build_health_payload(settings: Settings) -> dict[str, str]:
     """
     Shared helper to construct the standard health response from settings.

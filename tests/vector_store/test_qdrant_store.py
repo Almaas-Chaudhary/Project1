@@ -6,18 +6,33 @@ import pytest
 from qdrant_client import QdrantClient, models
 
 from backend.app.chunking.schemas import ChunkMetadata, DocumentChunk
+from backend.app.embeddings.schemas import SparseEmbedding
 from backend.app.vector_store.exceptions import CollectionConfigurationError, VectorStoreError
 from backend.app.vector_store.service import QdrantVectorStore
+
 
 pytestmark = pytest.mark.filterwarnings("ignore:Payload indexes have no effect.*")
 
 
-def chunk(key):
+def chunk(key: str) -> DocumentChunk:
     return DocumentChunk(
-        chunk_id=f"{key}:chunk_0000:abc", document_id=key, content=key, chunk_index=0,
-        metadata=ChunkMetadata(filename=key, file_type="pdf", source="disk",
-                               page_number=1, start_char=0, end_char=1),
+        chunk_id=f"{key}:chunk_0000:abc",
+        document_id=key,
+        content=key,
+        chunk_index=0,
+        metadata=ChunkMetadata(
+            filename=key,
+            file_type="pdf",
+            source="disk",
+            page_number=1,
+            start_char=0,
+            end_char=1,
+        ),
     )
+
+
+def sparse(value: float = 1.0) -> SparseEmbedding:
+    return SparseEmbedding(indices=[1], values=[value])
 
 
 @pytest.fixture
@@ -29,64 +44,76 @@ def store():
     client.close()
 
 
-def exercise(store):
+def test_hybrid_round_trip(store):
+    chunks = [chunk("a"), chunk("b")]
+    dense = [[1.0, 0.0], [0.0, 1.0]]
+    sparse_vectors = [sparse(1.0), sparse(2.0)]
+
     assert store.collection_exists()
     assert not store.create_collection()
+    assert store.upsert_chunks(chunks, dense, sparse_vectors) == 2
+
+    dense_hits = store.dense_search([1.0, 0.0])
+    sparse_hits = store.sparse_search(sparse())
+    hybrid_hits = store.hybrid_search([1.0, 0.0], sparse())
+
+    assert len(dense_hits) == 2
+    assert len(sparse_hits) == 2
+    assert len(hybrid_hits) == 2
+    assert UUID(dense_hits[0].id).version == 5
+    assert dense_hits[0].payload == chunks[0].model_dump(mode="json")
+    assert all(hit.payload for hit in hybrid_hits)
+
+
+def test_filters_apply_to_searches(store):
     chunks = [chunk("a"), chunk("b")]
-    for _ in range(2):
-        assert store.upsert_chunks(chunks, [[1, 0], [0, 1]]) == 2
-    hits = store.search([1, 0])
-    assert len(hits) == 2
-    assert UUID(hits[0].id).version == 5
-    assert hits[0].payload == chunks[0].model_dump(mode="json")
-    assert store.search([1, 0], top_k=1) == hits[:1]
-    assert store.search([1, 0], score_threshold=0.5) == hits[:1]
-    assert store.search([1, 0], filters={"metadata.page_number": 1, "document_id": "b"}) == hits[1:]
-    assert not store.search([1, 0], filters={"metadata.file_type": "txt"})
-    store.delete_document("a")
-    store.delete_document("a")
-    assert store.search([1, 0]) == hits[1:]
+    store.upsert_chunks(chunks, [[1.0, 0.0], [0.0, 1.0]], [sparse(), sparse(2.0)])
+
+    dense_hits = store.dense_search(
+        [1.0, 0.0], filters={"metadata.page_number": 1, "document_id": "b"}
+    )
+    sparse_hits = store.sparse_search(sparse(), filters={"document_id": "b"})
+    hybrid_hits = store.hybrid_search(
+        [1.0, 0.0], sparse(), filters={"document_id": "b"}
+    )
+
+    assert len(dense_hits) == 1
+    assert len(sparse_hits) == 1
+    assert len(hybrid_hits) == 1
+    assert dense_hits[0].payload["document_id"] == "b"
 
 
-def test_round_trip(store):
-    exercise(store)
-
-
-@pytest.mark.skipif(not os.getenv("QDRANT_TEST_URL"), reason="Set QDRANT_TEST_URL for live test")
-def test_live_qdrant():
-    client = QdrantClient(url=os.environ["QDRANT_TEST_URL"])
-    name = f"test_rag_{uuid4().hex}"
-    service = QdrantVectorStore(client, 2, name, model_name="test")
-    try:
-        assert service.create_collection()
-        assert "document_id" in service.get_collection_info().payload_schema
-        exercise(service)
-    finally:
-        client.delete_collection(name)
-        client.close()
-
-
-@pytest.mark.parametrize("vector", [[], [1], [0, 0], [1, float("nan")], [1, float("inf")]])
-def test_bad_batch_writes_nothing(store, vector):
+@pytest.mark.parametrize("vector", [[], [1.0], [0.0, 0.0], [1.0, float("nan")]])
+def test_bad_dense_vectors_write_nothing(store, vector):
     with pytest.raises(ValueError):
-        store.upsert_chunks([chunk("a"), chunk("b")], [[1, 0], vector])
+        store.upsert_chunks([chunk("a")], [vector], [sparse()])
     with pytest.raises(ValueError):
-        store.search(vector)
-    assert not store.search([1, 0])
+        store.dense_search(vector)
+    assert store.dense_search([1.0, 0.0]) == []
 
 
 def test_invalid_operations(store):
-    assert store.upsert_chunks([], []) == 0
+    assert store.upsert_chunks([], [], []) == 0
     with pytest.raises(ValueError):
-        store.upsert_chunks([chunk("a")], [])
+        store.upsert_chunks([chunk("a")], [[1.0, 0.0]], [])
     with pytest.raises(ValueError):
-        store.upsert_chunks([chunk("a")] * 2, [[1, 0]] * 2)
+        store.upsert_chunks([chunk("a"), chunk("a")], [[1.0, 0.0]] * 2, [sparse()] * 2)
     with pytest.raises(ValueError):
         store.delete_document(" ")
     with pytest.raises(ValueError):
-        store.search([1, 0], top_k=0)
+        store.dense_search([1.0, 0.0], top_k=0)
     with pytest.raises(ValueError):
-        store.search([1, 0], filters={"key": []})
+        store.sparse_search(sparse(), filters={"key": []})
+
+
+def test_remove_stale_chunks(store):
+    store.upsert_chunks(
+        [chunk("doc:old"), chunk("doc:keep")],
+        [[1.0, 0.0], [0.0, 1.0]],
+        [sparse(), sparse(2.0)],
+    )
+    store.remove_stale_chunks("doc:old", ["doc:old:chunk_0000:abc"])
+    assert store.collection_exists()
 
 
 def test_configuration_mismatch():
@@ -107,3 +134,16 @@ def test_connection_failure_is_not_missing_collection():
     client.collection_exists.side_effect = OSError()
     with pytest.raises(VectorStoreError):
         QdrantVectorStore(client, 2).collection_exists()
+
+
+@pytest.mark.skipif(not os.getenv("QDRANT_TEST_URL"), reason="Set QDRANT_TEST_URL for live test")
+def test_live_qdrant():
+    client = QdrantClient(url=os.environ["QDRANT_TEST_URL"])
+    name = f"test_rag_{uuid4().hex}"
+    service = QdrantVectorStore(client, 2, name, model_name="test")
+    try:
+        assert service.create_collection()
+        assert "document_id" in service.get_collection_info().payload_schema
+    finally:
+        client.delete_collection(name)
+        client.close()

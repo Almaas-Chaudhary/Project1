@@ -8,6 +8,7 @@ from backend.app.chunking.service import RecursiveTextChunker
 from backend.app.core.config import Settings
 from backend.app.indexing.service import IndexingService
 from backend.app.retrieval.qdrant_retriever import QdrantRetriever
+from backend.app.retrieval.service import RetrievalService
 from backend.app.vector_store.exceptions import VectorStoreConnectionError
 from backend.app.vector_store.qdrant_client import QdrantConnection
 from backend.app.vector_store.service import QdrantVectorStore
@@ -17,6 +18,8 @@ from backend.app.vector_store.service import QdrantVectorStore
 async def rag_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Share the model and client across requests and close on startup failure or shutdown."""
     from backend.app.embeddings.sentence_transformer import SentenceTransformerEmbedder
+    from backend.app.embeddings.sparse_embedder import BM25Embedder
+    from backend.app.reranking.cross_encoder import CrossEncoderReranker
 
     settings: Settings = app.state.settings
     key = settings.QDRANT_API_KEY
@@ -35,22 +38,47 @@ async def rag_lifespan(app: FastAPI) -> AsyncIterator[None]:
             normalize_embeddings=settings.EMBEDDING_NORMALIZE,
             device=settings.EMBEDDING_DEVICE,
         )
+        sparse_embedder = BM25Embedder(
+            model_name=settings.SPARSE_EMBEDDING_MODEL,
+            batch_size=settings.EMBEDDING_BATCH_SIZE,
+        )
         store = QdrantVectorStore(
-            connection.client, embedder.dimensions, settings.QDRANT_COLLECTION_NAME,
-            Distance(settings.QDRANT_DISTANCE), embedder.model_name,
+            client=connection.client,
+            vector_size=embedder.dimensions,
+            collection_name=settings.QDRANT_HYBRID_COLLECTION,
+            distance=Distance(settings.QDRANT_DISTANCE),
+            model_name=embedder.model_name,
+            sparse_model_name=sparse_embedder.model_name,
         )
         store.create_collection()
+        reranker = (
+            CrossEncoderReranker(
+                model_name=settings.RERANKER_MODEL,
+                device=settings.EMBEDDING_DEVICE or "cpu",
+                batch_size=settings.RERANKER_BATCH_SIZE,
+            )
+            if settings.ENABLE_RERANKING
+            else None
+        )
+        app.state.dense_embedder = embedder
+        app.state.sparse_embedder = sparse_embedder
         app.state.vector_store = store
-        app.state.indexing = IndexingService(RecursiveTextChunker(), embedder, store)
-        app.state.retriever = QdrantRetriever(embedder, store)
+        app.state.indexing = IndexingService(RecursiveTextChunker(), embedder, sparse_embedder, store)
+        app.state.retriever = QdrantRetriever(
+            dense_embedder=embedder,
+            sparse_embedder=sparse_embedder,
+            store=store,
+            dense_top_k=settings.DENSE_TOP_K,
+            sparse_top_k=settings.SPARSE_TOP_K,
+            fusion_top_k=settings.FUSION_TOP_K,
+        )
+        app.state.reranker = reranker
+        app.state.retrieval_service = RetrievalService(
+            retriever=app.state.retriever,
+            reranker=app.state.reranker,
+            fusion_top_k=settings.FUSION_TOP_K,
+            enable_reranking=settings.ENABLE_RERANKING,
+        )
         yield
     finally:
         connection.close()
-
-
-def get_indexing_service(request: Request) -> IndexingService:
-    return request.app.state.indexing
-
-
-def get_retriever(request: Request) -> QdrantRetriever:
-    return request.app.state.retriever

@@ -7,13 +7,8 @@ from backend.app.vector_store.exceptions import VectorStoreConnectionError
 class QdrantConnection:
     """Own one client for the lifetime of an application worker."""
 
-    def __init__(
-        self,
-        url: str = "http://localhost:6333",
-        api_key: str | None = None,
-        timeout: int = 10,
-        prefer_grpc: bool = False,
-    ) -> None:
+    def __init__(self, url: str = "http://localhost:6333", api_key: str | None = None, timeout: int = 10, prefer_grpc: bool = False,) -> None:
+        
         endpoint = AnyHttpUrl(url)
         if endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:
             raise ValueError("Use a Qdrant endpoint without credentials, query or fragment.")
@@ -23,9 +18,7 @@ class QdrantConnection:
             raise TypeError("prefer_grpc must be a boolean.")
         self._closed = False
         try:
-            self._client = QdrantClient(
-                url=str(endpoint), api_key=api_key or None, timeout=timeout, prefer_grpc=prefer_grpc
-            )
+            self._client = QdrantClient(url=str(endpoint), api_key=api_key or None, timeout=timeout, prefer_grpc=prefer_grpc)
         except Exception as exc:
             raise VectorStoreConnectionError("Failed to initialize Qdrant.") from exc
 

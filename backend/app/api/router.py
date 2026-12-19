@@ -11,7 +11,7 @@
 
 from fastapi import APIRouter
 from backend.app.core.config import get_settings
-from backend.app.api.routes import health, system
+from backend.app.api.routes import health, system, rag
 
 settings = get_settings()
 
@@ -25,6 +25,7 @@ api_router.include_router(health.root_health_router)
 v1_router = APIRouter(prefix=settings.API_V1_PREFIX)
 v1_router.include_router(health.router)
 v1_router.include_router(system.router, prefix="/system")
+v1_router.include_router(rag.rag_router)
 
 # Future feature routers will plug right into v1_router:
 # v1_router.include_router(auth.router, prefix="/auth", tags=["Auth"])

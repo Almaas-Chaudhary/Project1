@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     EMBEDDING_BATCH_SIZE: int = Field(default=32, gt=0)
     EMBEDDING_NORMALIZE: bool = True
     EMBEDDING_DEVICE: str | None = None
+    SPARSE_EMBEDDING_MODEL: str = "Qdrant/bm25"
+    QDRANT_HYBRID_COLLECTION: str = "enterprise_documents_hybrid"
+    RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    DENSE_TOP_K: int = Field(default=30, gt=0)
+    SPARSE_TOP_K: int = Field(default=30, gt=0)
+    FUSION_TOP_K: int = Field(default=20, gt=0)
+    FINAL_TOP_K: int = Field(default=10, gt=0)
+    RERANKER_BATCH_SIZE: int = Field(default=16, gt=0)
+    ENABLE_RERANKING: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

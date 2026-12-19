@@ -13,6 +13,29 @@ class RetrievedChunk(BaseModel):
   )
 
 
+class RetrievalResult(BaseModel):
+  """Standardized result used by hybrid retrieval and reranking."""
+
+  chunk_id: str = Field(..., min_length=1)
+  document_id: str = Field(..., min_length=1)
+  content: str = Field(..., min_length=1)
+  score: float
+  dense_score: float | None = None
+  sparse_score: float | None = None
+  fusion_score: float | None = None
+  rerank_score: float | None = None
+  metadata: dict[str, Any] = Field(default_factory=dict)
+
+class RetrievalResponse(BaseModel):
+    """Standardized response for retrieval endpoints."""
+    
+    query: str = Field(..., description="The original query string.")
+    results: list[RetrievalResult] = Field(default_factory=list, description="List of retrieved results.")
+    total_results: int = Field(..., description="Total number of results found.")
+    retrieval_strategy: str = Field(..., description="The retrieval strategy used (e.g., 'dense', 'sparse', 'hybrid').")
+    reranking_enabled: bool = Field(..., description="Indicates if reranking was applied to the results.")
+    latency_ms: float = Field(..., description="Time taken for the retrieval operation in milliseconds.")
+
 class GraphNode(BaseModel):
   """Represents a single entity/node in a knowledge graph (e.g., Neo4j)."""
 
